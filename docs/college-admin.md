@@ -13,7 +13,7 @@ The standard `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are supplied by the 
 
 ## Workflow
 
-Open Administration, choose a setup week (or explicitly prepare the next one), load games, check any number, save, then review and confirm publication. Preparing a week advances the last configured week's deadlines by seven Eastern calendar days without modifying previous weeks. Published weeks and weeks whose spread-lock time has passed are read-only. Preparing a week does not itself import games.
+Open Administration, choose a setup week (or explicitly prepare the next one), load games, check any number, save, then review and confirm publication. Preparing the next week first requires every published game in the old week to have a verified final score. It settles picks, points and payouts in one transaction; an incomplete game or partial settlement blocks rollover. It then advances deadlines by seven Eastern calendar days and imports the NFL games. Published weeks and weeks whose spread-lock time has passed are read-only.
 
 Draft imports are cached for 15 minutes. Refresh preserves selected IDs, including games that disappear from the feed (which are then flagged). Lines are fixed when the administrator publishes before `spread_lock_at`; publishing does not silently fetch a different spread after review. Freshness and draft version are checked again in the database transaction. Zero or any positive number of selections is supported.
 
@@ -21,8 +21,8 @@ Schedule: CFBD regular-season games in the four-day window beginning at the conf
 
 Unavailable/stale lines, TBD or conflicting kickoff times, ambiguous matches, and pick'em games are shown but cannot be published. Pick'em requires a separate decision about the existing automatic-favorite rule. Provider coverage and early-week line availability depend on the feeds; verify live responses after configuring the keys.
 
-Preparing the next week attempts to import the complete NFL schedule from ESPN and DraftKings spreads from The Odds API. If a line is unavailable, setup continues with a warning and publication retries the import. Publication will not proceed until every scheduled NFL game has a valid line; existing NFL rows are preserved. The import uses the pool's pick deadline and includes games through Monday night. The Thanksgiving Week 13 exception starts Wednesday evening, so it also includes Wednesday, Thursday, and Friday games. Sunday night and Monday night games are worth two points.
+Preparing the next week imports the complete NFL schedule and its embedded DraftKings spreads from ESPN's scoreboard feed, so no second NFL odds lookup is required. If a line is unavailable, setup continues with a warning and publication retries the import. Publication will not proceed until every scheduled NFL game has a valid line; existing NFL rows are preserved. The import uses the pool's pick deadline and includes games through Monday night. The Thanksgiving Week 13 exception starts Wednesday evening, so it also includes Wednesday, Thursday, and Friday games. Sunday night and Monday night games are worth two points.
 
 ## Validation
 
-Run `node tests/college-admin.test.mjs` with Node 22 or newer. Tests cover provider matching, unlimited lists, deadline filtering, missing/stale data, pick'em, provider failures and authentication. SQL transaction tests were run against temporary copies of the pool tables, confirming publication, preservation of NFL data, optimistic locking, duplicate rejection and RPC permissions. Live-provider validation requires the two keys and an administrator session.
+Run `node --test tests/college-admin.test.mjs tests/nfl-import.test.mjs tests/final-score-match.test.mjs` with Node 22 or newer. The rollover guard was verified on the live database: it rejects Week 14 while scores are still pending. Week 13's settlement was checked for all 24 final scores, four result rows and zero-sum payouts.
