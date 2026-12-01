@@ -2,6 +2,7 @@ import { fetchCandidates } from './providers.mjs';
 import { revisionAction } from './revision.mjs';
 import { fetchMetadata } from './metadata.mjs';
 import { fetchNflGames } from './nfl.mjs';
+import { fetchFinalScores } from './score.mjs';
 
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -38,7 +39,7 @@ export async function handle(req, env=Deno.env.get, fetcher=fetch) {
     async function importNfl(week) {
       const existing=await db('pool_games?week_id=eq.'+week.id+'&sport=eq.nfl&select=id');
       if(existing.length) return existing.length;
-      const games=await fetchNflGames(week,env,fetcher);
+      const games=await fetchNflGames(week,fetcher);
       const response=await fetcher(url+'/rest/v1/pool_games',{
         method:'POST',headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json',Prefer:'return=representation'},
         body:JSON.stringify(games),signal:AbortSignal.timeout(20000)
@@ -49,6 +50,17 @@ export async function handle(req, env=Deno.env.get, fetcher=fetch) {
       return inserted.length;
     }
     if(input.action==='prepare_next') {
+      const latest=(await db('pool_weeks?select=*&order=season.desc,week_number.desc&limit=1'))[0];
+      if(latest && latest.status!=='setup') {
+        const settled=await db('pool_week_result_snapshots?week_id=eq.'+latest.id+'&select=participant_name');
+        if(settled.length!==4) {
+          if(settled.length) throw new Error('Partial settlement needs review');
+          const games=await db('pool_games?week_id=eq.'+latest.id+'&published=eq.true&selected_for_pool=eq.true&select=id,sport,home_team,away_team,kickoff_at,final_home_score,final_away_score');
+          if(!games.length) throw new Error('No published games to settle for this week');
+          const scores=await fetchFinalScores(games,fetcher);
+          await db('rpc/settle_pool_week',{p_actor:user.id,p_week_id:latest.id,p_scores:scores});
+        }
+      }
       const week=await rpc('prepare_next');
       try {return reply({week,nfl_count:await importNfl(week)});}
       catch(error){return reply({week,nfl_warning:error instanceof Error?error.message:'NFL import unavailable'});}
