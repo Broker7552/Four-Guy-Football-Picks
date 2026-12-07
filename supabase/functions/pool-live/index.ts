@@ -33,9 +33,15 @@ function matchEvent(game:any, events:any[]){
     const exactHome=hn.includes(gh), exactAway=an.includes(ga);
     const looseHome=hn.some((x:string)=>x===gh||x.includes(gh)||gh.includes(x));
     const looseAway=an.some((x:string)=>x===ga||x.includes(ga)||ga.includes(x));
-    const score=(exactHome?3:looseHome?1:0)+(exactAway?3:looseAway?1:0);
+    const direct=(exactHome?3:looseHome?1:0)+(exactAway?3:looseAway?1:0);
+    // Neutral-site championships can reverse the pool roster's home/away labels.
+    const reverseHome=an.includes(gh), reverseAway=hn.includes(ga);
+    const reverseLooseHome=an.some((x:string)=>x===gh||x.includes(gh)||gh.includes(x));
+    const reverseLooseAway=hn.some((x:string)=>x===ga||x.includes(ga)||ga.includes(x));
+    const reverse=(reverseHome?3:reverseLooseHome?1:0)+(reverseAway?3:reverseLooseAway?1:0);
+    const score=Math.max(direct,reverse);
     if(score>=6) return e;
-    if(score>=2 && (!best||score>best.score)) best={e,score};
+    if(score>=4 && (!best||score>best.score)) best={e,score};
   }
   return best?.score>=4?best.e:null;
 }
@@ -52,11 +58,16 @@ async function scoreboard(sport:string,dates:string[]){
   return all;
 }
 function gameResult(game:any,event:any){
-  if(!event) return {status:'unavailable',status_detail:'Score unavailable',home_score:null,away_score:null,completed:false,ats_winner:null,ats_margin:null};
-  const {home,away}=competitionTeams(event);
-  const st=espnStatus(event);
-  const hs=Number.parseInt(home?.score,10), as=Number.parseInt(away?.score,10);
-  const homeScore=Number.isFinite(hs)?hs:null, awayScore=Number.isFinite(as)?as:null;
+  const {home,away}=event?competitionTeams(event):{home:null,away:null};
+  const reversed=event && teamNames(away).includes(norm(game.home_team)) && teamNames(home).includes(norm(game.away_team));
+  const st=event?espnStatus(event):{state:'unavailable',completed:false,detail:'Score unavailable'};
+  const hs=Number.parseInt((reversed?away:home)?.score,10), as=Number.parseInt((reversed?home:away)?.score,10);
+  const storedHome=Number(game.final_home_score), storedAway=Number(game.final_away_score);
+  const hasStoredFinal=game.final_home_score!==null&&game.final_away_score!==null&&Number.isFinite(storedHome)&&Number.isFinite(storedAway);
+  const useStored=hasStoredFinal && (!event || !st.completed);
+  const homeScore=useStored?storedHome:Number.isFinite(hs)?hs:null;
+  const awayScore=useStored?storedAway:Number.isFinite(as)?as:null;
+  if(useStored){st.state='post';st.completed=true;st.detail='Final';}
   let atsWinner=null, atsMargin=null;
   if(homeScore!==null&&awayScore!==null&&game.spread!==null){
     const spread=Number(game.spread);
@@ -99,7 +110,7 @@ Deno.serve(async req=>{
       });
       if(!flip.ok){const problem=await flip.json().catch(()=>({}));throw new Error(problem.message||'Unable to apply the unanimous-pick rule');}
     }
-    const games=await db(`pool_games?week_id=eq.${week.id}&selected_for_pool=eq.true&select=id,sport,home_team,away_team,favorite_team,spread,point_value,kickoff_at,venue&order=kickoff_at`);
+    const games=await db(`pool_games?week_id=eq.${week.id}&selected_for_pool=eq.true&select=id,sport,home_team,away_team,favorite_team,spread,point_value,kickoff_at,venue,final_home_score,final_away_score&order=kickoff_at`);
     const memberRows=await db(`pool_members?select=user_id,display_name`);
     const ids=games.map((g:any)=>g.id).join(',')||'0';
     const rawPicks=picksRevealed?await db(`pool_picks?game_id=in.(${ids})&select=game_id,user_id,picked_team`):[];
