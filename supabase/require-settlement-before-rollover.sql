@@ -14,7 +14,9 @@ begin
   if w.status='setup' then return to_jsonb(w); end if;
   if w.status not in ('published','open','picks_open','graded') then raise exception 'The current week cannot be finalized from its present status'; end if;
   if (select count(*) from public.pool_week_result_snapshots where week_id=w.id)<>4 then raise exception 'Settle final scores, points and payouts before preparing the next week'; end if;
-  update public.pool_weeks set status='graded' where id=w.id and status<>'graded' returning * into w;
+  if w.status<>'graded' then
+   update public.pool_weeks set status='graded' where id=w.id returning * into w;
+  end if;
   insert into public.pool_weeks (season,week_number,representative_user_id,spread_lock_at,picks_due_at,picks_visible_at,status)
    values (w.season,w.week_number+1,p_actor,
     ((((w.picks_due_at at time zone 'America/New_York')+(case when w.season=2026 and w.week_number=13 then interval '9 days' else interval '7 days' end))-interval '1 hour') at time zone 'America/New_York'),
