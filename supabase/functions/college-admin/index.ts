@@ -73,6 +73,12 @@ export async function handle(req, env=Deno.env.get, fetcher=fetch) {
       if(week.status!=='setup' || !week.picks_due_at || Date.now()>=Date.parse(week.picks_due_at)) return reply({error:'Choose an upcoming setup week'},409);
       return reply({nfl_count:await importNfl(week)});
     }
+    if(input.action==='nfl_save') {
+      if(week.status!=='setup' || !week.spread_lock_at || Date.now()>=Date.parse(week.spread_lock_at)) return reply({error:'NFL selection is locked'},409);
+      if(!Array.isArray(input.selected_ids) || !input.selected_ids.length || input.selected_ids.some(id=>!Number.isSafeInteger(id))) return reply({error:'Select at least one NFL game'},400);
+      const count=await db('rpc/manage_nfl_selection',{p_action:'save',p_actor:user.id,p_week_id:week.id,p_selected_ids:input.selected_ids});
+      return reply({nfl_count:count});
+    }
     if(input.action==='manual_get') {
       const games=await db('pool_games?week_id=eq.'+week.id+'&published=eq.true&selected_for_pool=eq.true&select=id,home_team,away_team,favorite_team,spread&order=kickoff_at');
       // The administrator was checked above; keep private selections behind this endpoint.
@@ -97,9 +103,9 @@ export async function handle(req, env=Deno.env.get, fetcher=fetch) {
     const drafts=await db('pool_college_drafts?week_id=eq.'+week.id+'&select=*');
     const draft=drafts[0] || {week_id:week.id,version:0,candidates:[],selected_ids:[],refreshed_at:null,published_at:null};
     if(input.action==='get') {
-      const nfl=await db('pool_games?week_id=eq.'+week.id+'&sport=eq.nfl&selected_for_pool=eq.true&select=id');
+      const nfl=await db('pool_games?week_id=eq.'+week.id+'&sport=eq.nfl&select=id,home_team,away_team,kickoff_at,favorite_team,spread,point_value,selected_for_pool,published&order=kickoff_at');
       const revisions=await db('pool_college_revisions?week_id=eq.'+week.id+'&published_at=is.null&select=*');
-      return reply({week,draft:revisions[0] || draft,revision:!!revisions[0],nfl_count:nfl.length,metadata:await fetchMetadata(week,env,fetcher)});
+      return reply({week,draft:revisions[0] || draft,revision:!!revisions[0],nfl_count:nfl.filter(g=>g.selected_for_pool).length,nfl_games:nfl,metadata:await fetchMetadata(week,env,fetcher)});
     }
     if(week.week_number<=2 || week.status!=='setup' || !week.spread_lock_at || Date.now()>=Date.parse(week.spread_lock_at) || draft.published_at) return reply({error:'This week is read-only or its spread-lock deadline has passed'},409);
     if(input.version!==draft.version) return reply({error:'The draft changed. Reload before continuing.'},409);
@@ -110,8 +116,12 @@ export async function handle(req, env=Deno.env.get, fetcher=fetch) {
     }
     if(input.action==='save') return reply({draft:await rpc('save',{selected_ids:input.selected_ids})});
     if(input.action==='publish') {
-      const nfl_count=await importNfl(week);
-      return reply({draft:await rpc('publish'),nfl_count});
+      await importNfl(week);
+      const selected=await db('pool_games?week_id=eq.'+week.id+'&sport=eq.nfl&selected_for_pool=eq.true&select=id');
+      if(!selected.length) return reply({error:'Select and save at least one NFL game before publishing'},409);
+      const publishedDraft=await rpc('publish');
+      const nfl_count=await db('rpc/manage_nfl_selection',{p_action:'publish',p_actor:user.id,p_week_id:week.id,p_selected_ids:[]});
+      return reply({draft:publishedDraft,nfl_count});
     }
     return reply({error:'Unknown action'},400);
   } catch(error) {
