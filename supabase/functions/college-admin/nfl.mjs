@@ -17,7 +17,7 @@ export function buildNflGames(events, week) {
     if (!Number.isFinite(h) || !Number.isFinite(a) || h!==-a || h===0) throw new Error('DraftKings spread unavailable for '+away+' at '+home);
     const day=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short'}).format(kickoff);
     const hour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hourCycle:'h23'}).format(kickoff));
-    games.push({week_id:week.id,sport:'nfl',game_date:new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(kickoff),kickoff_at:new Date(kickoff).toISOString(),venue:event.competitions?.[0]?.venue?.fullName || null,home_team:home,away_team:away,favorite_team:h<0?home:away,spread:Math.min(h,a),point_value:day==='Mon'||(day==='Sun'&&hour>=20)?2:1,selected_for_pool:true,published:true});
+    games.push({week_id:week.id,sport:'nfl',game_date:new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(kickoff),kickoff_at:new Date(kickoff).toISOString(),venue:event.competitions?.[0]?.venue?.fullName || null,home_team:home,away_team:away,favorite_team:h<0?home:away,spread:Math.min(h,a),point_value:day==='Mon'||(day==='Sun'&&hour>=20)?2:1,selected_for_pool:false,published:false});
   }
   if (!games.length || new Set(games.map(g=>g.away_team+'|'+g.home_team)).size!==games.length) throw new Error('NFL schedule is empty or duplicated');
   return games.sort((a,b)=>a.kickoff_at.localeCompare(b.kickoff_at));
