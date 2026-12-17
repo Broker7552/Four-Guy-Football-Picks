@@ -165,7 +165,7 @@
     const games=state.draft.candidates.filter(g=>selected.has(g.id));
     if(games.some(g=>g.issue || !g.kickoff_at || !g.favorite_team || g.spread===null)) throw new Error('Deselect or resolve games marked unavailable before publishing.');
     if(!state.nfl_count) throw new Error('Select and save at least one NFL game before publishing.');
-    if(selected.size && (!state.draft.refreshed_at || Date.now()-Date.parse(state.draft.refreshed_at)>86400000)) throw new Error('Refresh the college games before publishing.');
+    if(!state.draft.refreshed_at || Date.now()-Date.parse(state.draft.refreshed_at)>86400000) throw new Error('Refresh the college games before publishing.');
     el('college-preview-text').textContent='Publish '+selected.size+' college and '+state.nfl_count+' selected NFL games for Week '+state.week.week_number+'? These spreads will be fixed and the games will appear on Current Picks.';
     const list=el('college-preview-games');list.replaceChildren();
     for(const game of [...games,...(state.nfl_games || []).filter(g=>nflSelected.has(g.id))]) {const li=document.createElement('li');li.textContent=game.away_team+' @ '+game.home_team+' · '+time(game.kickoff_at)+' · '+game.favorite_team+' '+game.spread;list.append(li);}
