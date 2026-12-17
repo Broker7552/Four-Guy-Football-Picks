@@ -74,10 +74,11 @@ export async function fetchCandidates(week, previous, env, fetcher=fetch) {
     if (!Array.isArray(body)) throw new Error(label+' returned an unexpected response.');
     return body;
   }
-  const [schedule,teams,odds]=await Promise.all([
+  const [regular,postseason,teams,odds]=await Promise.all([
     get('https://api.collegefootballdata.com/games?year='+encodeURIComponent(week.season)+'&seasonType=regular',{Authorization:'Bearer '+cfbd},'CollegeFootballData schedule'),
+    get('https://api.collegefootballdata.com/games?year='+encodeURIComponent(week.season)+'&seasonType=postseason',{Authorization:'Bearer '+cfbd},'CollegeFootballData postseason schedule'),
     get('https://api.collegefootballdata.com/teams',{Authorization:'Bearer '+cfbd},'CollegeFootballData teams'),
     get('https://api.the-odds-api.com/v4/sports/americanfootball_ncaaf/odds?apiKey='+encodeURIComponent(oddsKey)+'&bookmakers=draftkings&markets=spreads&dateFormat=iso',{},'The Odds API')
   ]);
-  return buildCandidates(schedule,teams,odds,week,previous);
+  return buildCandidates([...regular,...postseason],teams,odds,week,previous);
 }
