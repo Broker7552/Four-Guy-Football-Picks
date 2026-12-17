@@ -2,7 +2,7 @@
 (() => {
   const el=id=>document.getElementById(id);
   let state=null, selected=new Set(), busy=false, dirty=false, generation=0;
-  let visibleIds=new Set(), editingId=null, revisionReview=null;
+  let visibleIds=new Set(), editingId=null, revisionReview=null, nflSelected=new Set(), nflDirty=false;
   const filterIds=['college-conference','college-ranked','college-verified','college-search','college-sort','college-selected-only'];
   function filters(){return {conference:el('college-conference').value,ranked:el('college-ranked').value,verified:el('college-verified').checked,search:el('college-search').value,sort:el('college-sort').value,selected:el('college-selected-only').checked};}
   const time=value=>value ? new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(new Date(value))+' ET' : 'TBD';
@@ -19,6 +19,11 @@
     el('college-reload').disabled=busy;
     for(const id of ['college-refresh','college-save','college-review']) el(id).disabled=busy || !editable();
     el('college-confirm').disabled=busy || !editable() || (state?.revision && (!revisionReview || (revisionReview.changes.some(c=>c.pick_count>0) && !el('college-ack-picks').checked)));
+    const nflEditable=!!state && !state.revision && state.week.status==='setup' && Date.now()<Date.parse(state.week.spread_lock_at);
+    el('nfl-import').disabled=busy || !nflEditable;
+    el('nfl-save').disabled=busy || !nflEditable || !nflDirty || !nflSelected.size;
+    el('nfl-rows').querySelectorAll('input').forEach(input=>input.disabled=busy || !nflEditable);
+    el('nfl-count').textContent=(state?.nfl_games?.length || 0)+' NFL games loaded · '+nflSelected.size+' selected'+(nflDirty?' — unsaved':'');
     el('college-count').textContent=selected.size+' College '+(selected.size===1?'Game':'Games')+(dirty?' — unsaved selections':'');
     const hidden=[...selected].filter(id=>!visibleIds.has(id)).length;
     el('college-visible').textContent=visibleIds.size+' of '+(state?.draft.candidates.length || 0)+' games shown'+(hidden?' · '+hidden+' selected games hidden by filters':'')+'. Filters never remove selections.';
@@ -44,14 +49,31 @@
     catch(error) { if(current===generation) message(error.message); }
     finally { if(current===generation) {busy=false;controls();} }
   }
+  function renderNfl() {
+    const rows=el('nfl-rows');rows.replaceChildren();
+    const games=state?.nfl_games || [];
+    for(const game of games) {
+      const tr=document.createElement('tr'),td=document.createElement('td'),box=document.createElement('input');
+      box.type='checkbox';box.checked=nflSelected.has(game.id);
+      box.setAttribute('aria-label','Select '+game.away_team+' at '+game.home_team);
+      box.addEventListener('change',()=>{box.checked?nflSelected.add(game.id):nflSelected.delete(game.id);nflDirty=true;el('college-preview').hidden=true;controls();});
+      td.append(box);tr.append(td);
+      for(const value of [game.away_team+' @ '+game.home_team,time(game.kickoff_at),game.favorite_team+' '+game.spread,String(game.point_value)]) {
+        const cell=document.createElement('td');cell.textContent=value;tr.append(cell);
+      }
+      rows.append(tr);
+    }
+    if(!games.length) {const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent='Load the NFL schedule to choose games.';tr.append(td);rows.append(tr);}
+  }
   function render() {
     const rows=el('college-rows'); rows.replaceChildren();
     el('college-preview').hidden=true;revisionReview=null;
-    if(!state) { visibleIds=new Set();el('college-ratings').textContent='';controls(); return; }
+    if(!state) { visibleIds=new Set();el('college-ratings').textContent='';renderNfl();controls(); return; }
     const {week,draft,nfl_count}=state;
     el('college-deadlines').textContent='Spread lock: '+time(week.spread_lock_at)+' · Picks due: '+time(week.picks_due_at);
     el('college-source').textContent='Schedule: CollegeFootballData · Spreads: DraftKings via The Odds API · Last import: '+(draft.refreshed_at?time(draft.refreshed_at):'Not loaded');
-    el('college-nfl').textContent=nfl_count+' NFL games currently selected for this week. College selection does not change NFL games.';
+    el('college-nfl').textContent=nfl_count+' NFL games saved for this week.';
+    renderNfl();
     const metadata=state.metadata || {};
     el('college-ratings').textContent=(metadata.ap_available?'AP Top 25: '+metadata.season+' week '+metadata.ap_week:'AP rankings unavailable')+' · '+(metadata.sp_available?'SP+: '+metadata.season+' season ratings; Top 50 means SP+ rank 1–50':'SP+ ratings unavailable')+'. '+(metadata.warnings || []).join(' ');
     const displayed=CollegeView.view(draft.candidates,metadata,filters(),selected);
@@ -79,7 +101,7 @@
     const current=generation;
     const data=await api({action:'get',week_id:Number(el('college-week').value)});
     if(current!==generation) return;
-    state=data;selected=new Set(data.draft.selected_ids);dirty=false;editingId=null;el('college-game-editor').hidden=true;render();
+    state=data;selected=new Set(data.draft.selected_ids);dirty=false;nflSelected=new Set((data.nfl_games || []).filter(g=>g.selected_for_pool).map(g=>g.id));nflDirty=false;editingId=null;el('college-game-editor').hidden=true;render();
     message(state.revision?'Editing a revision. Published games remain live until you review and republish. Removed games and their picks are retained.':editable()?'Select any number of college games. Save your draft, then review it before publishing.':'This week is read-only. Choose Edit published week to revise its college games.');
   }
   async function listWeeks(preferred) {
@@ -105,6 +127,17 @@
     const {week,nfl_count,nfl_warning}=await api({action:'prepare_next'});await listWeeks(week.id);
     message('Week '+weekNumber+' finalized. Week '+week.week_number+' is ready for setup and is not published. '+(nfl_warning?'NFL import will retry when you publish: '+nfl_warning:nfl_count+' NFL games loaded.'));
   }));
+  el('nfl-import').addEventListener('click',()=>task(async()=>{
+    await api({action:'nfl_import',week_id:state.week.id});
+    await loadWeek();
+    message('NFL schedule loaded. Select games, then save your NFL selection.');
+  }));
+  el('nfl-save').addEventListener('click',()=>task(async()=>{
+    const data=await api({action:'nfl_save',week_id:state.week.id,selected_ids:[...nflSelected]});
+    state.nfl_count=data.nfl_count;
+    for(const game of state.nfl_games) game.selected_for_pool=nflSelected.has(game.id);
+    nflDirty=false;render();message('NFL selection saved. Review the week before publication.');
+  }));
   el('college-save').addEventListener('click',()=>task(async()=>{await save();render();message('Draft saved. Current Picks has not changed.');}));
   el('college-refresh').addEventListener('click',()=>task(async()=>{
     if(dirty) await save();
@@ -113,6 +146,7 @@
   }));
   el('college-review').addEventListener('click',()=>task(async()=>{
     if(dirty) await save();
+    if(nflDirty) throw new Error('Save your NFL selection before reviewing.');
     render();
     if(state.revision) {
       const data=await api({action:'revision_review',week_id:state.week.id,version:state.draft.version});
@@ -130,10 +164,11 @@
     el('college-pick-warning').hidden=true;el('college-confirm').textContent='Confirm publication';
     const games=state.draft.candidates.filter(g=>selected.has(g.id));
     if(games.some(g=>g.issue || !g.kickoff_at || !g.favorite_team || g.spread===null)) throw new Error('Deselect or resolve games marked unavailable before publishing.');
-    if(!state.draft.refreshed_at || Date.now()-Date.parse(state.draft.refreshed_at)>86400000) throw new Error('Refresh the games before publishing.');
-    el('college-preview-text').textContent='Publish '+selected.size+' college games for Week '+state.week.week_number+'? These spreads will be fixed and the games will appear on Current Picks. '+(state.nfl_count?state.nfl_count+' NFL games are already loaded.':'The full NFL schedule and spreads will be imported automatically before publication.');
+    if(!state.nfl_count) throw new Error('Select and save at least one NFL game before publishing.');
+    if(selected.size && (!state.draft.refreshed_at || Date.now()-Date.parse(state.draft.refreshed_at)>86400000)) throw new Error('Refresh the college games before publishing.');
+    el('college-preview-text').textContent='Publish '+selected.size+' college and '+state.nfl_count+' selected NFL games for Week '+state.week.week_number+'? These spreads will be fixed and the games will appear on Current Picks.';
     const list=el('college-preview-games');list.replaceChildren();
-    for(const game of games) {const li=document.createElement('li');li.textContent=game.away_team+' @ '+game.home_team+' · '+time(game.kickoff_at)+' · '+game.favorite_team+' '+game.spread;list.append(li);}
+    for(const game of [...games,...(state.nfl_games || []).filter(g=>nflSelected.has(g.id))]) {const li=document.createElement('li');li.textContent=game.away_team+' @ '+game.home_team+' · '+time(game.kickoff_at)+' · '+game.favorite_team+' '+game.spread;list.append(li);}
     el('college-preview').hidden=false;message('Review the games below, then confirm publication.');
   }));
   el('college-cancel').addEventListener('click',()=>{el('college-preview').hidden=true;});
@@ -175,6 +210,6 @@
   });
 
   sb.auth.onAuthStateChange(event=>{
-    if(event==='SIGNED_OUT') {generation++;state=null;selected=new Set();busy=false;dirty=false;el('college-week').replaceChildren();render();message('');for(const id of ['college-deadlines','college-source','college-nfl']) el(id).textContent='';}
+    if(event==='SIGNED_OUT') {generation++;state=null;selected=new Set();nflSelected=new Set();nflDirty=false;busy=false;dirty=false;el('college-week').replaceChildren();render();message('');for(const id of ['college-deadlines','college-source','college-nfl']) el(id).textContent='';}
   });
 })();
