@@ -1,5 +1,5 @@
 // The pool's week is anchored to its pick deadline, not the NFL's week number.
-// Include every game after the deadline through the following Monday night.
+// Import games after the Friday 5 PM ET deadline through Monday night. Thursday games are never pool games.
 export function buildNflGames(events, week) {
   if (!Array.isArray(events)) throw new Error('NFL provider returned an unexpected response');
   const start=Date.parse(week.picks_due_at), end=start+6*86400000;
@@ -7,6 +7,8 @@ export function buildNflGames(events, week) {
   for (const event of events) {
     const kickoff=Date.parse(event.date);
     if (!Number.isFinite(kickoff) || kickoff<=start || kickoff>=end) continue;
+    const day=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short'}).format(kickoff);
+    if (day==='Thu') continue;
     const teams=event.competitions?.[0]?.competitors || [];
     const home=teams.find(t=>t.homeAway==='home')?.team?.displayName;
     const away=teams.find(t=>t.homeAway==='away')?.team?.displayName;
@@ -15,7 +17,6 @@ export function buildNflGames(events, week) {
     const h=Number(market?.pointSpread?.home?.close?.line);
     const a=Number(market?.pointSpread?.away?.close?.line);
     if (!Number.isFinite(h) || !Number.isFinite(a) || h!==-a || h===0) throw new Error('DraftKings spread unavailable for '+away+' at '+home);
-    const day=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short'}).format(kickoff);
     const hour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hourCycle:'h23'}).format(kickoff));
     games.push({week_id:week.id,sport:'nfl',game_date:new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(kickoff),kickoff_at:new Date(kickoff).toISOString(),venue:event.competitions?.[0]?.venue?.fullName || null,home_team:home,away_team:away,favorite_team:h<0?home:away,spread:Math.min(h,a),point_value:day==='Mon'||(day==='Sun'&&hour>=20)?2:1,selected_for_pool:false,published:false});
   }
